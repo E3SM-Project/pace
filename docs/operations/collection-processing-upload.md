@@ -1,5 +1,17 @@
 # How PACE collects, processes, and uploads data
 
+Scheduled uploads turn staged E3SM runs into a batch for PACE and keep a processed copy on the site filesystem.
+
+```mermaid
+flowchart TD
+    A["E3SM run hooks"] --> B["Active performance archive"]
+    B --> C["Scheduled site processor"]
+    C --> D["Timestamped batch of eligible runs"]
+    D --> E["Python 3 uploader"]
+    E -->|Upload and parse| F["PACE portal"]
+    E -->|Wrapper moves local batch and logs| G["OLD_PERF / YYYY-MM"]
+```
+
 ## 1. Collect run data
 
 [E3SM’s run hooks](https://github.com/E3SM-Project/E3SM/blob/master/cime_config/customize/provenance.py) archive data when `SAVE_TIMING` is enabled, `SAVE_TIMING_DIR` exists, and the run’s project matches `SAVE_TIMING_DIR_PROJECTS`. The [machine configuration](https://github.com/E3SM-Project/E3SM/blob/master/cime_config/machines/config_machines.xml) sets site defaults. The project setting accepts comma-separated patterns; `.*` matches all projects, and an empty setting allows none.
