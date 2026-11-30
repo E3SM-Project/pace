@@ -67,8 +67,24 @@ test ! -e "$logs/compy-pace.log" || test -w "$logs/compy-pace.log"
    ```
 
 3. Use `"$scheduler" -e` to merge only the PACE entry and its job-specific options, then verify with `"$scheduler" -l`. Passing a file to either scheduler replaces the account’s entire schedule.
-   - **Compy:** Use your personal crontab, not SimBoard’s. Uncomment the job line only after confirming the schedule, and use the same `PACE_PYTHON` that passed preflight. Use the example’s `flock` command for approved manual runs on the same host.
+   - **Compy:** Follow the walkthrough below.
    - **NERSC:** Perlmutter uses UTC. Keep the `#SCRON` directives with the job line and check the Slurm account, time limit, and log path.
+
+### Compy: add only the PACE job
+
+1. On the approved Compy host, after preflight passes and you’ve backed up your schedule, open your personal crontab in Nano. Leave SimBoard’s separate crontab alone.
+
+   ```sh
+   VISUAL=nano EDITOR=nano crontab -e
+   ```
+
+2. Leave unrelated entries unchanged. If a PACE entry already exists, update it rather than adding a duplicate. Otherwise, paste the example below as **one line** at the end, without a leading `#`. Use `0 0` only if midnight in the crontab’s timezone is the confirmed schedule, and use the `PACE_PYTHON` path that passed preflight.
+
+   ```cron
+   0 0 * * * PACE_PYTHON=/usr/bin/python3 /usr/bin/flock -n /compyfs/pace_operations/logs/compy-pace.lock /compyfs/pace_operations/pace/portal/utils/compy_pace.sh >> /compyfs/pace_operations/logs/compy-pace.log 2>&1
+   ```
+
+3. In Nano, press **Ctrl+O**, **Enter**, then **Ctrl+X**. Run `crontab -l` and check that the previous entries are still there and the PACE job appears exactly once. Use the same `flock` command for approved manual runs on that host.
 
 ## 4. Verify the first run
 
