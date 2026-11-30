@@ -30,7 +30,7 @@ mv -- "$processor_log" large-files-removed.txt "$snapshot/"
 # Keep uploader reports and temporary files out of the active archive's top level.
 (
     cd -- "$snapshot"
-    python3 "$pace_uploader" --perf-archive .
+    "$PACE_PYTHON" "$pace_uploader" --perf-archive .
 )
 mv -- "$snapshot" "$old_month/"
 
