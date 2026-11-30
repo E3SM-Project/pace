@@ -24,21 +24,16 @@ if [[ $host != compy* || ! -x /usr/bin/squeue ]]; then
     exit 1
 fi
 
-# Cron does not normally initialize the module command.
-if ! type module >/dev/null 2>&1; then
-    if [[ -r /etc/profile.d/modules.sh ]]; then
-        source /etc/profile.d/modules.sh
-    elif [[ -r /etc/profile.d/lmod.sh ]]; then
-        source /etc/profile.d/lmod.sh
-    else
-        echo "Cannot initialize environment modules; verify the Compy module setup." >&2
-        exit 1
-    fi
+if [[ ${PACE_PYTHON:-} != /* || ! -f $PACE_PYTHON || ! -x $PACE_PYTHON ]]; then
+    echo "Set PACE_PYTHON to the absolute path of an executable Python 3 interpreter." >&2
+    exit 1
 fi
-module load python/anaconda3-2020.02
+if ! "$PACE_PYTHON" -c 'import sys, requests; sys.exit(sys.version_info[0] != 3)'; then
+    echo "PACE_PYTHON must run Python 3 with requests installed: $PACE_PYTHON" >&2
+    exit 1
+fi
 
 command -v perl >/dev/null || { echo "Perl is required." >&2; exit 1; }
-python3 -c 'import requests'
 for required_file in "$script_dir/pace_archive.sh" "$archive_processor" "$pace_uploader"; do
     if [[ ! -r $required_file ]]; then
         echo "Cannot read $required_file" >&2
