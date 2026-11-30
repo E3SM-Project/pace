@@ -1,0 +1,3 @@
+# Merge into your personal Compy crontab; do not install this file as-is.
+# Confirm the historical Jenkins timezone and check for duplicate jobs before enabling.
+# 0 0 * * * /usr/bin/flock -n /compyfs/pace_operations/logs/compy-pace.lock /compyfs/pace_operations/pace/portal/utils/compy_pace.sh >> /compyfs/pace_operations/logs/compy-pace.log 2>&1

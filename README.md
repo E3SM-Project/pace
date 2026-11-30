@@ -16,6 +16,37 @@ Documentation
 
 https://pace-docs.readthedocs.io
 
+PNNL Compy archive upload
+--------------------------------------------------------------------------------
+
+See the [machine-specific upload reference](https://e3sm.atlassian.net/wiki/spaces/EPG/pages/5477335106/PACE+Collection+and+Upload+Reference#Machine-Specific-Processing%2FUploading-Table).
+
+1. On the Compy host that will run cron, sign in as the cron account and set up the checkout and log directory. Both are outside `/compyfs/performance_archive`, where the job runs cleanup.
+
+   ```sh
+   mkdir -p /compyfs/pace_operations/logs
+   git clone https://github.com/E3SM-Project/pace.git /compyfs/pace_operations/pace
+   ```
+
+2. Confirm that the wrapper can initialize modules from `/etc/profile.d/modules.sh` or `/etc/profile.d/lmod.sh` and load `python/anaconda3-2020.02`. It needs Perl, `/usr/bin/squeue`, Python 3 with `requests`, and a private, readable `~/.pacecc` (mode `600`) for a PACE-authorized account. Keep credentials out of the crontab and logs. The job uses the checked-in Perl processor and Python uploader; it does not download either at runtime. The uploader needs HTTPS access to GitHub and PACE on a live run.
+
+3. Check the environment with a minimal cron-like `PATH`. This checks local prerequisites without entering the archive, running the processor, or contacting PACE. Make sure any existing log file is writable too.
+
+   ```sh
+   env -i HOME="$HOME" PATH=/usr/bin:/bin \
+     /compyfs/pace_operations/pace/portal/utils/compy_pace.sh --check
+   test -x /usr/bin/flock
+   test -w /compyfs/pace_operations/logs && test -x /compyfs/pace_operations/logs
+   test ! -e /compyfs/pace_operations/logs/compy-pace.log || \
+     test -w /compyfs/pace_operations/logs/compy-pace.log
+   ```
+
+4. Before enabling the job, confirm the historical Jenkins midnight timezone and check Jenkins and other schedulers for a duplicate. Review the archive side effects: the helper recursively deletes files over 50 MiB, the Perl processor moves completed or failed jobs into a timestamped snapshot, and the helper moves that snapshot to a monthly directory under `/compyfs/OLD_PERF` after invoking the uploader. Confirm the cron account has the necessary archive permissions.
+
+5. After operator approval, back up your personal Compy crontab with `(umask 077; crontab -l > "$HOME/crontab.compy.backup")`. Verify that the command succeeded and review the saved entries. Use `crontab -e` to merge the entry from [`portal/utils/compy-crontab.txt`](portal/utils/compy-crontab.txt) at the confirmed schedule. `crontab <file>` replaces the entire account crontab; do not install the example as-is. Leave SimBoard’s separate crontab alone. Use the same `flock` command for approved manual runs so they cannot overlap cron on that host.
+
+6. After the first approved run, check `/compyfs/pace_operations/logs/compy-pace.log` and confirm that a new Compy snapshot appears in PACE. Monitor the log: the uploader can exit successfully even if parsing failed or there was no new data. On failure, review the log, the deletion report, and any `performance_archive_compy_all_*` snapshot left in the active archive before retrying. Later runs skip those snapshots; confirm whether PACE received the data before re-uploading one.
+
 Citation
 --------------------------------------------------------------------------------
 Please cite the PACE software using the following. 
