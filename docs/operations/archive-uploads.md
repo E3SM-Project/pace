@@ -10,7 +10,9 @@ Run these steps as the account that will own the job. Confirm paths and permissi
 
 ## 1. Set up credentials
 
-The uploader reads `~/.pacecc` from the scheduler account’s home directory. Use a GitHub account authorized to upload to PACE and your own [personal access token](https://github.com/settings/tokens/new).
+Create a [classic GitHub personal access token](https://github.com/settings/tokens/new) with **all scopes unchecked**. The uploader only reads your GitHub login via [`GET /user`](https://docs.github.com/en/rest/users/users#get-the-authenticated-user); PACE checks upload access separately. Set an expiration and a renewal reminder.
+
+Store the token in `~/.pacecc` in the scheduler account’s home directory:
 
 ```sh
 (umask 077; touch "$HOME/.pacecc")
