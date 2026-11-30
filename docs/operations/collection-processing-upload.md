@@ -4,12 +4,26 @@ Scheduled uploads turn staged E3SM runs into a batch for PACE and keep a process
 
 ```mermaid
 flowchart TD
-    A["E3SM run hooks"] --> B["Active performance archive"]
-    B --> C["Scheduled site processor"]
-    C --> D["Timestamped batch of eligible runs"]
-    D --> E["Python 3 uploader"]
-    E -->|Upload and parse| F["PACE portal"]
-    E -->|Wrapper moves local batch and logs| G["OLD_PERF / YYYY-MM"]
+    subgraph runs["E3SM runs by users"]
+        hooks["E3SM run hooks"] -->|Write timing and provenance| staging["Performance staging directory<br/>performance_archive"]
+    end
+
+    subgraph job["PACE scheduled upload job · cron or Slurm scrontab"]
+        processor["Site archive processor"] -->|Group eligible runs| batch["Timestamped batch"]
+        batch --> uploader["Python 3 uploader"]
+    end
+
+    subgraph pace["PACE service"]
+        server["Parse uploaded data"] --> portal["Show experiments in the PACE portal"]
+    end
+
+    subgraph storage["Site filesystem · local retention"]
+        archive["Performance archive directory<br/>OLD_PERF / YYYY-MM"]
+    end
+
+    staging -->|Read staged runs| processor
+    uploader -->|Send batch| server
+    job -->|Wrapper moves local batch and logs after upload step| archive
 ```
 
 ## 1. Collect run data
