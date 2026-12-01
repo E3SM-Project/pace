@@ -35,7 +35,7 @@ flowchart TD
 
 ## 2. Process the active archive
 
-A site-specific job selects eligible executions and moves them into a timestamped batch. The checked-in wrappers also remove files over 50 MiB from the active archive and list the matching files in `large-files-removed.txt`. Review the deployed script before running it; it may differ from the examples below.
+A site-specific job selects eligible executions and moves them into a timestamped batch. The checked-in NERSC and OLCF wrappers remove files over 50 MiB from the active archive and list them in `large-files-removed.txt`. Compy does not perform this cleanup. Review the deployed script before running it; it may differ from the examples below.
 
 | Workflow | How it selects and groups executions |
 | --- | --- |

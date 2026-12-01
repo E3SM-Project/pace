@@ -62,11 +62,11 @@ To preview the job, run:
 /compyfs/pace_operations/pace/portal/utils/compy_pace.sh --dry-run
 ```
 
-Dry run scans staging and queries Slurm. It prints oversized-file counts and sizes, run eligibility **before cleanup**, and the planned destination. Live mode deletes oversized files before processing, so eligibility can differ even if staging and Slurm do not change. Dry run creates no files or lock and does not contact GitHub or PACE. Don’t run it alongside a live job.
+Dry run checks run eligibility in staging, queries Slurm as needed, and prints the planned destination. It uses the same eligibility rules as the live job but does not test upload. It creates no files or lock and does not contact GitHub or PACE. Don’t run it alongside a live job.
 
 ## 3. Enable the schedule after approval
 
-1. Confirm the timezone and rule out duplicate jobs in Jenkins and other schedulers. On Compy, record the cron host, check for jobs on other hosts, and confirm the former Jenkins midnight timezone. Review archive permissions and side effects with the operator: the job deletes files over 50 MiB, groups completed or failed jobs into a snapshot, and moves it under `/compyfs/OLD_PERF`.
+1. Confirm the timezone and rule out duplicate jobs in Jenkins and other schedulers. On Compy, record the cron host, check for jobs on other hosts, and confirm the former Jenkins midnight timezone. Review archive permissions and side effects with the operator: the job groups eligible completed or failed runs into a snapshot and moves it under `/compyfs/OLD_PERF` after processing. The uploader packages the full contents of each selected experiment. Compy no longer deletes oversized files, so uploads can be larger.
 2. Back up and review your schedule. If `-l` reports no schedule, confirm there is nothing to back up; resolve other errors before editing.
 
    ```sh
@@ -96,14 +96,10 @@ Dry run scans staging and queries Slurm. It prints oversized-file counts and siz
 
 ## 4. Verify the first run
 
-On Compy, watch the UTC stage updates with `tail -n 30 -F /compyfs/pace_operations/logs/compy-pace.log`. Long stages log a heartbeat each minute. A scan failure stops the job before deletion, processing, or upload:
-
-```text
-2026-11-30T23:06:00Z INFO List files over 50 MiB: started
-2026-11-30T23:07:00Z INFO List files over 50 MiB: still running (60s elapsed)
-2026-11-30T23:07:22Z ERROR List files over 50 MiB: failed (exit 1, 82s elapsed)
-```
+On Compy, watch the UTC stage updates with `tail -n 30 -F /compyfs/pace_operations/logs/compy-pace.log`. Long stages log a heartbeat each minute. If `Prepare batch` fails, check the processor log named on the stage’s start line. Upload does not start.
 
 A run with no eligible experiments reports `nothing uploaded`. After PACE accepts and parses a batch, check the upload report and confirm the expected experiments appear in [PACE](https://pace.ornl.gov/).
 
-If transfer or parsing fails, Compy leaves the batch in staging. Cron does not retry stranded batches. Before an approved manual retry, check what PACE received and use a clean copy without leftover `pace-exps-*` copies or ZIP files.
+Before the first live run, check free staging space for a temporary copy and ZIP, and available memory for the buffered upload. PACE limits the entire upload request to 16 GiB, including form overhead. Dry run does not estimate upload size.
+
+If packaging, transfer, or parsing fails, Compy leaves the batch in staging. A packaging failure can leave temporary copies or a partial ZIP. Cron does not retry stranded batches. Before an approved manual retry, check what PACE received and use a clean copy without leftover `pace-exps-*` copies or ZIP files.
