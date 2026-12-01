@@ -8,6 +8,7 @@
 
 # imports
 import argparse
+import re
 import requests
 import sys
 import json
@@ -101,7 +102,7 @@ def parseArguments():
 
 # Aggregate into zip for given directory path
 def zipSubdir(zfname, path):
-    print((bcolors.LIGHTGREY + ('Compressing valid experiments') + '...' + bcolors.ENDC))
+    print('Packaging eligible experiments')
     zf = zipfile.ZipFile("%s.zip" % (zfname), "w", zipfile.ZIP_DEFLATED, allowZip64 = True)
     abs_src = os.path.abspath(path)
     for root,dirs,files in os.walk(path):
@@ -110,52 +111,65 @@ def zipSubdir(zfname, path):
             arcname = zfname + "/" + absname[len(abs_src) + 1:]
             zf.write(absname,arcname)
     zf.close()
-    print((bcolors.OKGREEN + ('Compression Success') + bcolors.ENDC))
-    print(" ")
+    print(f'Package ready: {os.path.getsize(zfname + ".zip"):,} bytes')
     return
 
 # upload experiment files
 def uploadExp(uploadfile, uploadUser, project):
-    # error check empty file
-    if(os.path.exists(uploadfile)):
-        if(os.stat(uploadfile).st_size!=0):
-            print((bcolors.LIGHTGREY + ('Uploading...') + bcolors.ENDC))
-            # open zip to be uploaded
-            fin = open(uploadfile, 'rb')
-            files = {'file': fin, 'filename':uploadfile}
-            try:
-                # request for connection to server
-                r = requests.post(uploadurl, files=files)
-                print((bcolors.OKGREEN + ('Upload Success') + bcolors.ENDC))
-                print(" ")
-            finally:
-                fin.close()
-            if r.text == 'complete':
-                print((bcolors.LIGHTGREY + ('Parsing experiments...') + bcolors.ENDC))
-                req = requests.post(parseurl, data={'filename':uploadfile,'user':uploadUser,'project':project})
-                flaglist = (req.text).split("/") # req.text = success/message-timestamp.log
-                if flaglist[0] == 'success':
-                    print((bcolors.OKGREEN + ('Parse Success') + bcolors.ENDC))
-                    if slackurl:
-                        slack_notify(slackurl, numexps)
-                else:
-                    print((bcolors.FAIL + ('ERROR: Check %s' %flaglist[1]) + bcolors.ENDC))
-                print(" ")
-                print((bcolors.LIGHTGREY + ('Downloading Report log...') + bcolors.ENDC))
-                try:
-                    downloadlog(flaglist[1])
-                    print((bcolors.OKGREEN + ('Download Success') + bcolors.ENDC))
-                    print((bcolors.BOLD + ('Report saved as: \'' + str(flaglist[1])+'\'') + bcolors.ENDC))
-                except IOError as e:
-                    print((bcolors.FAIL + ('ERROR: %s' %e) + bcolors.ENDC))
-                print(" ")
-            print(" ")
-        else:
-            print((bcolors.FAIL +('Error: Unable to upload, %s is empty' %uploadfile)+bcolors.ENDC))
-            exit(102)
+    if not os.path.exists(uploadfile):
+        print('ERROR: Cannot transfer batch; package is missing', file=sys.stderr)
+        sys.exit(103)
+    if not os.path.getsize(uploadfile):
+        print('ERROR: Cannot transfer batch; package is empty', file=sys.stderr)
+        sys.exit(102)
+
+    print('Transferring batch to PACE')
+    try:
+        with open(uploadfile, 'rb') as package:
+            response = requests.post(uploadurl, files={'file': package, 'filename': uploadfile})
+    except (OSError, requests.RequestException) as exc:
+        print(f'ERROR: Transfer failed ({type(exc).__name__})', file=sys.stderr)
+        return False
+    if response.status_code != 200 or response.text.strip() != 'complete':
+        print(f'ERROR: PACE did not accept the batch (HTTP {response.status_code})', file=sys.stderr)
+        return False
+
+    print('Batch accepted; waiting for PACE to parse experiments')
+    try:
+        response = requests.post(parseurl, data={'filename': uploadfile, 'user': uploadUser, 'project': project})
+    except requests.RequestException as exc:
+        print(f'ERROR: Parsing request failed ({type(exc).__name__})', file=sys.stderr)
+        return False
+    if response.status_code != 200:
+        print(f'ERROR: Parsing request failed (HTTP {response.status_code})', file=sys.stderr)
+        return False
+
+    status, separator, report = response.text.strip().partition('/')
+    has_report = bool(separator and re.fullmatch(r'pace-[a-zA-Z0-9:-]+\.log', report))
+    parsed = status == 'success' and bool(separator)
+    if parsed:
+        print('PACE accepted and parsed the batch')
     else:
-        print((bcolors.FAIL+('Error: Unable to upload %s, No such file' %uploadfile)+bcolors.ENDC))
-        exit(103)
+        print('ERROR: PACE did not confirm successful parsing', file=sys.stderr)
+
+    if has_report:
+        print('Downloading upload report')
+        try:
+            downloadlog(report)
+        except (OSError, requests.RequestException) as exc:
+            print(f'WARNING: Could not save upload report ({type(exc).__name__})', file=sys.stderr)
+        else:
+            print(f'Upload report saved: {report}')
+    elif parsed:
+        print('WARNING: PACE did not provide a usable report name', file=sys.stderr)
+
+    if parsed and slackurl:
+        try:
+            slack_notify(slackurl, numexps)
+        except (ValueError, requests.RequestException):
+            print('WARNING: Could not send Slack notification', file=sys.stderr)
+
+    return parsed
 
 # validate E3SM experiment
 def isValidE3SMexp(expfile,tmpfile):
@@ -166,7 +180,7 @@ def isValidE3SMexp(expfile,tmpfile):
     completeexp = False
     # lists to store complete experiment paths
     explist = []
-    print((bcolors.LIGHTGREY + ('Validating Experiments in %s' %expfile) + '...' + bcolors.ENDC))
+    print(f'Checking eligible experiments in {expfile}')
     if os.path.exists(expfile):
         # iterate to check for timing files
         for path, subdirs, files in os.walk(expfile):
@@ -196,17 +210,15 @@ def isValidE3SMexp(expfile,tmpfile):
         # make sure temporary folder does not exists and copy them into temporary folder
         if (os.path.exists(tmpfile)):
             shutil.rmtree(tmpfile)
+        print(f'Preparing {len(explist)} eligible experiments')
         for f in explist:
             shutil.copytree(f, tmpfile + '/exp' + str(i))
             i=i+1
-        print((bcolors.OKGREEN + ('Validation Success. Found ') + str(i) + " exps to upload." + bcolors.ENDC))
         numexps = i
-        print(" ")
         return(True)
     else:
-        print((bcolors.WARNING + ('NOTE: No completed E3SM experiments found.') + bcolors.ENDC))
-        exit()
-        #return(False)
+        print('No eligible E3SM experiments; nothing uploaded')
+        sys.exit(0)
 
 # validate Fusion experiment
 def isValidFusionExp(expfile):
@@ -217,7 +229,6 @@ def getGitToken():
     configFile = os.path.join(expanduser("~"),'.pacecc')
     if os.path.isfile(configFile):
         user,token,slackurl = readconfigfile(configFile)
-        # print (user,token, slackurl)
     else:
         user,token = createtoken()
         createconfigfile(user,token,configFile)
@@ -228,6 +239,7 @@ def authenticateUser(user):
     print((bcolors.LIGHTGREY + ('Authorizing %s for PACE' %user) + '...' + bcolors.ENDC))
     data = {'user':user}
     r = requests.post(authurl,data=data)
+    r.raise_for_status()
     if r.text == "validuser":
         print(" ")
         print((bcolors.LIGHTGREY +"* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *"+ bcolors.ENDC))
@@ -242,11 +254,12 @@ def authenticateUser(user):
 def gitAuthenticate(token):
     try:
         headers = {'Authorization': 'token ' + token}
-        login = requests.get('https://api.github.com/user', headers=headers)
-        user = login.json()['login']
-    except KeyError:
-        print((bcolors.FAIL+'ERROR: Github authentication failed, Invalid Token.'+bcolors.ENDC))
-        exit(101)
+        response = requests.get('https://api.github.com/user', headers=headers)
+        response.raise_for_status()
+        user = response.json()['login']
+    except (KeyError, TypeError, ValueError, requests.RequestException):
+        print('ERROR: Could not authenticate to GitHub; check the token and connectivity', file=sys.stderr)
+        sys.exit(101)
     
     return (user)
 
@@ -302,11 +315,12 @@ def userAuth():
 def downloadlog(filename):
     downloadurl = baseurl+str("downloadlog")
     data = {'filename':filename}
-    req = requests.post(downloadurl,data=data)
-    f = open(filename,'w')
-    f.write(req.text)
-    f.close()
-    return
+    response = requests.post(downloadurl, data=data)
+    response.raise_for_status()
+    if 'PACE Report' not in response.text.partition('\n')[0]:
+        raise OSError('PACE did not return an upload report')
+    with open(filename, 'w') as report:
+        report.write(response.text)
 
 # main
 def main():
@@ -315,8 +329,13 @@ def main():
     if result.source == None:
         print((bcolors.WARNING + 'USAGE: pace-upload [--help/-h] [--exp-dir/-ed SOURCE] [--perf-archive/-pa SOURCE] [--application/-a {e3sm}]'  + bcolors.ENDC))
         exit(106)
-    expfile = 0
-    user = userAuth()
+    print('Authenticating with GitHub and PACE')
+    try:
+        user = userAuth()
+    except Exception as exc:
+        print(f'ERROR: Authentication failed ({type(exc).__name__}); check ~/.pacecc and connectivity', file=sys.stderr)
+        sys.exit(105)
+
     try:
         expfile = result.source
         tmpfile = 'pace-exps-' + str(user) + '-' + datetime.now().strftime('%Y-%m-%d-%H%M%S')
@@ -328,10 +347,12 @@ def main():
                 zipSubdir(zfname,tmpfile)
                 uploadfile=str(zfname)+str('.zip')
                 # upload experiment file
-                uploadExp(uploadfile,user,'e3sm')
-                # remove temporary aggregated file
+                parsed = uploadExp(uploadfile, user, 'e3sm')
+                # Remove temporary copies even if transfer or parsing was rejected.
                 os.remove(uploadfile)
                 shutil.rmtree(tmpfile)
+                if not parsed:
+                    sys.exit(111)
             elif (result.application=='fusion' and isValidFusionExp(expfile)==True):
                 exit(107)
             else:
@@ -339,9 +360,9 @@ def main():
         else:
             print((bcolors.FAIL + 'ERROR: %s is empty' %expfile + bcolors.ENDC))
             exit(109)
-    except Exception as e:
-        print((bcolors.WARNING + 'Warning: Unexpected exception %s' %e + bcolors.ENDC))
-        exit(110)
+    except Exception as exc:
+        print(f'ERROR: Could not complete upload workflow ({type(exc).__name__})', file=sys.stderr)
+        sys.exit(110)
 
 if __name__ == "__main__":
     main()

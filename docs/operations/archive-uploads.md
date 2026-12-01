@@ -56,6 +56,14 @@ test ! -e "$logs/compy-pace.log" || test -w "$logs/compy-pace.log"
 
 `--check` does not touch the archive, upload, or validate the token. Run the checks one at a time; `test` is silent and returns nonzero on failure.
 
+To preview the job, run:
+
+```sh
+/compyfs/pace_operations/pace/portal/utils/compy_pace.sh --dry-run
+```
+
+Dry run scans staging and queries Slurm. It prints the oversized-file count and size, run eligibility counts, and planned destination. It creates no files or lock and does not contact GitHub or PACE. Don’t run it alongside a live job: the preview uses the files and scheduler state it sees, so results can change before a live run.
+
 ## 3. Enable the schedule after approval
 
 1. Confirm the timezone and rule out duplicate jobs in Jenkins and other schedulers. On Compy, record the cron host, check for jobs on other hosts, and confirm the former Jenkins midnight timezone. Review archive permissions and side effects with the operator: the job deletes files over 50 MiB, groups completed or failed jobs into a snapshot, and moves it under `/compyfs/OLD_PERF`.
@@ -88,6 +96,14 @@ test ! -e "$logs/compy-pace.log" || test -w "$logs/compy-pace.log"
 
 ## 4. Verify the first run
 
-Check the job log and upload report, then confirm the expected experiments appear in [PACE](https://pace.ornl.gov/). The uploader can exit successfully even if parsing failed or there was no new data.
+On Compy, watch the UTC stage updates with `tail -n 30 -F /compyfs/pace_operations/logs/compy-pace.log`. Long stages log a heartbeat each minute. A scan failure stops the job before deletion, processing, or upload:
 
-On Compy, run `tail -n 100 /compyfs/pace_operations/logs/compy-pace.log`. If the upload failed, locate the batch in the active or old archive. Cron does not retry stranded batches. Before an approved manual retry, check what PACE received and use a clean copy without any leftover `pace-exps-*` temporary copies or ZIP files.
+```text
+2026-11-30T23:06:00Z INFO List files over 50 MiB: started
+2026-11-30T23:07:00Z INFO List files over 50 MiB: still running (60s elapsed)
+2026-11-30T23:07:22Z ERROR List files over 50 MiB: failed (exit 1, 82s elapsed)
+```
+
+A run with no eligible experiments reports `nothing uploaded`. After PACE accepts and parses a batch, check the upload report and confirm the expected experiments appear in [PACE](https://pace.ornl.gov/).
+
+If transfer or parsing fails, Compy leaves the batch in staging. Cron does not retry stranded batches. Before an approved manual retry, check what PACE received and use a clean copy without leftover `pace-exps-*` copies or ZIP files.

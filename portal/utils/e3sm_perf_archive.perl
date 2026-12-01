@@ -70,7 +70,6 @@ sub main {
 
   # Define variables.
   my $timestamp;
-  my $i;
   my $arg_flag;
   my $host;
   my $system;
@@ -124,9 +123,12 @@ sub main {
   my $acme_timingf;
   my $e3sm_timingf;
 
+  my $dry_run = 0;
+  my $examined = 0;
+  my $eligible = 0;
   $timestamp = "unset";
-  for (my $i=0; $i <= $#ARGV; $i+=2){
-    $arg_flag = $ARGV[$i];
+  while (@ARGV){
+    $arg_flag = shift @ARGV;
     if (($arg_flag =~ m/^-h$/) || ($arg_flag =~ m/^--help$/)){
       print
 "Usage:
@@ -154,19 +156,22 @@ systems save performance data in the same directory.
 
 Optional arguments:
 
-  -h, --help      show this help message and exit 
+  -h, --help      show this help message and exit
+  --dry-run       count eligible runs without changing files
   -t, --timestamp specify the timestamp (<year>_<month>_<day>_<hour>_<min>_<sec>)
                   to use in the name of the performance_archive directory. The
                   input is checked that it satisfies the general format, and aborts
                   otherwise. (Default is to use the script execution local time.) 
 \n";
       exit;
-    }elsif(($arg_flag =~ m/^--timestamp$/) || ($arg_flag =~ m/^-t$/)){
-      $timestamp = $ARGV[++$i];
-      if ($timestamp !~ m/^(\d+)\_(\d+)\_(\d+)\_(\d+)\_(\d+)\_(\d+)$/){
-        print "Error: timestamp input (\"$timestamp\") does not match required format\n";
-        exit;
-      }
+    }elsif($arg_flag eq '--dry-run'){
+      $dry_run = 1;
+    }elsif($arg_flag eq '--timestamp' || $arg_flag eq '-t'){
+      $timestamp = shift @ARGV;
+      die "ERROR: timestamp must use YYYY_MM_DD_HH_MM_SS\n"
+        unless defined $timestamp && $timestamp =~ /^\d+(?:_\d+){5}$/;
+    }else{
+      die "ERROR: unknown option: $arg_flag\n";
     }
   }
 
@@ -273,29 +278,26 @@ Optional arguments:
   }
   $new_archive_name = "performance\_archive\_$center\_$project_space\_$timestamp";
 
-  if (-e $new_archive_name){
-    if (!(-d $new_archive_name)){
-      die "ERROR: $new_archive_name must be a directory";
+  $new_archive_directory = "$performance_archive/$new_archive_name";
+  $mode = 0775 | 02000;  # Preserve the archive group on new directories.
+  if (!$dry_run){
+    if (-e $new_archive_name){
+      die "ERROR: $new_archive_name must be a directory\n" unless -d $new_archive_name;
+    }else{
+      mkdir $new_archive_name or die "ERROR: cannot create $new_archive_name: $!\n";
     }
-  }else{
-    mkdir "$new_archive_name";
+    chmod $mode, $new_archive_directory or die "ERROR: cannot set the archive mode: $!\n";
+    print "Creating/Using $new_archive_directory\n";
   }
 
-  $new_archive_directory = "$performance_archive/$new_archive_name";
-  $mode = 0775;
-  $mode = $mode | 02000;  # Set group sticky bit.
-  chmod $mode, "$new_archive_directory";
-
-  print "Creating/Using $new_archive_directory\n";
-
-  opendir USERS, $performance_archive;
+  opendir USERS, $performance_archive or die "ERROR: cannot read $performance_archive: $!\n";
   @users = grep { -d $_ && -r _ && /^(?!\.).*$/ } readdir USERS;
 
   USERLOOP: for ( @users ){
     $thisuser = $_;
     if (!($thisuser =~ m/^performance\_archive\S*/)){
 
-      print "USER: $thisuser\n";
+      print "USER: $thisuser\n" unless $dry_run;
 
       $new_user_directory = "$new_archive_directory/$thisuser";
 
@@ -308,7 +310,7 @@ Optional arguments:
       CASELOOP: for ( @cases ){
         $thiscase = $_;
 
-        print "  CASE: $thiscase\n";
+        print "  CASE: $thiscase\n" unless $dry_run;
 
         $new_case_directory = "$new_user_directory/$thiscase";
 
@@ -320,6 +322,7 @@ Optional arguments:
 
         JLIDSLOOP: for ( @jlids ){
           $thisjlid = $_;
+          ++$examined;
 
           $thisjobid = 0;
           $thisjobid2 = 0;
@@ -328,7 +331,7 @@ Optional arguments:
             $thislid   = $2;
           }
 
-          print "    LID: $thislid JOBID: $thisjobid\n";
+          print "    LID: $thislid JOBID: $thisjobid\n" unless $dry_run;
 
           chdir "$thiscase_directory/$thisjlid" || next JLIDSLOOP;
           $thisjlid_directory = cwd();
@@ -358,12 +361,12 @@ Optional arguments:
           $job_statsf_readable = "false";
 
           if (-f $job_statsf && -r _ ){
-            open(JOBSTATSF, "gunzip -c $job_statsf |") || die "can't open pipe to $job_statsf";
+            open(JOBSTATSF, '-|', 'gunzip', '-c', '--', $job_statsf) || die "can't open pipe to $job_statsf";
             $job_statsf_readable = "true";
           }else{
             $job_statsf = "$thisjlid_directory/$job_statsf_string.$thisjlid";
             if (-f $job_statsf && -r _ ){
-              open(JOBSTATSF, "$job_statsf");
+              open(JOBSTATSF, '<', $job_statsf) or die "ERROR: cannot read $job_statsf: $!\n";
               $job_statsf_readable = "true";
             }
           }
@@ -406,7 +409,7 @@ Optional arguments:
               JOBFLOOP2: while (<JOBSTATSF>){
                 @squeueall_field = split(/\|/,$_);
                 $thisjobid2 = $squeueall_field[8];
-                if ($thisjobid2 =~ m/JOBID/){
+                if (!defined $thisjobid2 || $thisjobid2 !~ /\A[0-9]+(?:_[0-9]+)?\z/){
                   next JOBFLOOP2;
                 }
                 if ($thisjobid =~ m/0/){
@@ -482,9 +485,9 @@ Optional arguments:
             $e3sm_timingf = "$thisjlid_directory/e3sm_timing.$thiscase.$thisjlid.gz";
             if ((-f $acme_timingf) || (-f $e3sm_timingf)) {
               if (-f $acme_timingf) {
-                open(TIMINGF, "gunzip -c $acme_timingf |") || die "can't open pipe to $acme_timingf";
+                open(TIMINGF, '-|', 'gunzip', '-c', '--', $acme_timingf) || die "can't open pipe to $acme_timingf";
               }else{
-                open(TIMINGF, "gunzip -c $e3sm_timingf |") || die "can't open pipe to $e3sm_timingf";
+                open(TIMINGF, '-|', 'gunzip', '-c', '--', $e3sm_timingf) || die "can't open pipe to $e3sm_timingf";
               }
 
               TIMINGFLOOP: while (<TIMINGF>){
@@ -525,7 +528,7 @@ Optional arguments:
 
           }
 
-          print "        COMPLETED: $thiscompleted\n";
+          print "        COMPLETED: $thiscompleted\n" unless $dry_run;
 
           # If not obviously completed, next check whether running, but should
           # by queried only on front end of system where the job ran.
@@ -537,10 +540,7 @@ Optional arguments:
                   ($thisjobstat =~ m/^\s*$/)){
                 $thiscompleted = "true";
               } else {
-                print "RUNNING: $thisjlid_directory\n";
-                print "  USER: $thisuser\n";
-                print "    CASE: $thiscase\n";
-                print "      JLID: $thisjlid\n";
+                print "RUNNING: $thisjlid_directory\n  USER: $thisuser\n    CASE: $thiscase\n      JLID: $thisjlid\n" unless $dry_run;
               }
             }elsif ($system =~ m/cori/){
               $thisjobstat = `/usr/bin/squeue --job $thisjobid --noheader 2>&1`;
@@ -574,7 +574,7 @@ Optional arguments:
 	      }
             }
 
-            print "        COMPLETED2: $thiscompleted\n";
+            print "        COMPLETED2: $thiscompleted\n" unless $dry_run;
 
 	  }
 
@@ -583,6 +583,8 @@ Optional arguments:
           # on the front end of a system to move data for jobs running on the
           # corresponding system.
           if (($thissystem =~ m/$system/) && ($thiscompleted =~ m/true/)){
+             ++$eligible;
+             next JLIDSLOOP if $dry_run;
 
              # First, check whether need to create a new user directory.
              if (-e $new_user_directory){
@@ -590,8 +592,8 @@ Optional arguments:
                  die "ERROR: $new_user_directory must be a directory";
                }
              }else{
-               mkdir "$new_user_directory";
-               chmod $mode, "$new_user_directory";
+               mkdir $new_user_directory or die "ERROR: cannot create $new_user_directory: $!\n";
+               chmod $mode, $new_user_directory or die "ERROR: cannot set mode on $new_user_directory: $!\n";
              }
 
              # Next, check whether need to create a new case directory.
@@ -600,32 +602,35 @@ Optional arguments:
                  die "ERROR: $new_case_directory must be a directory";
                }
              }else{
-               mkdir "$new_case_directory";
-               chmod $mode, "$new_case_directory";
+               mkdir $new_case_directory or die "ERROR: cannot create $new_case_directory: $!\n";
+               chmod $mode, $new_case_directory or die "ERROR: cannot set mode on $new_case_directory: $!\n";
              }
 
              # Finally, move the job directory.
-             chdir "$thiscase_directory";
-print "$thiscase_directory\n";
-print "mv $thisjlid_directory $new_case_directory/$thisjlid`\n";
-             `mv $thisjlid $new_case_directory/$thisjlid`
+             print "Move $thisjlid_directory to $new_case_directory/\n";
+             system('mv', '--', $thisjlid_directory, "$new_case_directory/$thisjlid") == 0
+               or die "ERROR: cannot archive $thisjlid_directory\n";
 
           }         
 
         }
 
         # Delete the case directory if it is now empty.
-        rmdir "$thiscase_directory";
+        rmdir "$thiscase_directory" unless $dry_run;
 
       }
 
       # Delete the user directory if it is now empty.
-      rmdir "$thisuser_directory";
+      rmdir "$thisuser_directory" unless $dry_run;
 
     }
 
   }
 
+  if ($dry_run){
+    my $remaining = $examined - $eligible;
+    print "DRY RUN: Examined $examined runs; $eligible eligible for batching, $remaining would stay in staging.\n";
+  }
 }
 
 1;
