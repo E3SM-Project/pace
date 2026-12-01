@@ -291,7 +291,8 @@ Optional arguments:
   }
 
   opendir USERS, $performance_archive or die "ERROR: cannot read $performance_archive: $!\n";
-  @users = grep { -d $_ && -r _ && /^(?!\.).*$/ } readdir USERS;
+  # Only scan real staging directories, never targets reached through symlinks.
+  @users = grep { !-l $_ && -d $_ && -r _ && /^(?!\.).*$/ } readdir USERS;
 
   USERLOOP: for ( @users ){
     $thisuser = $_;
@@ -301,11 +302,12 @@ Optional arguments:
 
       $new_user_directory = "$new_archive_directory/$thisuser";
 
-      chdir "$performance_archive/$thisuser" || next USERLOOP;
-      $thisuser_directory = cwd();
+      $thisuser_directory = "$performance_archive/$thisuser";
+      next USERLOOP if -l $thisuser_directory;
+      chdir($thisuser_directory) or next USERLOOP;
 
       opendir CASES, $thisuser_directory || next USERLOOP;
-      @cases = grep { -d $_ && -r _ && /^(?!\.).*$/ } readdir CASES;
+      @cases = grep { !-l $_ && -d $_ && -r _ && /^(?!\.).*$/ } readdir CASES;
 
       CASELOOP: for ( @cases ){
         $thiscase = $_;
@@ -314,11 +316,12 @@ Optional arguments:
 
         $new_case_directory = "$new_user_directory/$thiscase";
 
-        chdir "$thisuser_directory/$thiscase" || next CASELOOP;
-        $thiscase_directory = cwd();
+        $thiscase_directory = "$thisuser_directory/$thiscase";
+        next CASELOOP if -l $thisuser_directory || -l $thiscase_directory;
+        chdir($thiscase_directory) or next CASELOOP;
 
         opendir JLIDS, $thiscase_directory || next CASELOOP;
-        @jlids = grep { -d $_ && -r _ && /^(?!\.).*$/ } readdir JLIDS;
+        @jlids = grep { !-l $_ && -d $_ && -r _ && /^(?!\.).*$/ } readdir JLIDS;
 
         JLIDSLOOP: for ( @jlids ){
           $thisjlid = $_;
@@ -333,8 +336,9 @@ Optional arguments:
 
           print "    LID: $thislid JOBID: $thisjobid\n" unless $dry_run;
 
-          chdir "$thiscase_directory/$thisjlid" || next JLIDSLOOP;
-          $thisjlid_directory = cwd();
+          $thisjlid_directory = "$thiscase_directory/$thisjlid";
+          next JLIDSLOOP if -l $thisuser_directory || -l $thiscase_directory || -l $thisjlid_directory;
+          chdir($thisjlid_directory) or next JLIDSLOOP;
           # Verify job id from job_statsf file.
           if ($system =~ m/anvil|chrysalis/){
             $job_statsf_string = "squeueall_jobid";
@@ -606,7 +610,8 @@ Optional arguments:
                chmod $mode, $new_case_directory or die "ERROR: cannot set mode on $new_case_directory: $!\n";
              }
 
-             # Finally, move the job directory.
+             # Do not move a run whose staging path became a symlink during processing.
+             next JLIDSLOOP if -l $thisuser_directory || -l $thiscase_directory || -l $thisjlid_directory;
              print "Move $thisjlid_directory to $new_case_directory/\n";
              system('mv', '--', $thisjlid_directory, "$new_case_directory/$thisjlid") == 0
                or die "ERROR: cannot archive $thisjlid_directory\n";
@@ -629,7 +634,7 @@ Optional arguments:
 
   if ($dry_run){
     my $remaining = $examined - $eligible;
-    print "DRY RUN: Examined $examined runs; $eligible eligible for batching, $remaining would stay in staging.\n";
+    print "DRY RUN: Before cleanup: $examined runs examined; $eligible eligible for batching, $remaining not eligible.\n";
   }
 }
 

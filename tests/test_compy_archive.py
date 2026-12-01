@@ -80,8 +80,8 @@ class CompyArchiveTest(unittest.TestCase):
         self._stub('sleep', 'exec /bin/sleep 0.1')
         self._stub('find', '''
 if [[ $* == *-printf* ]]; then
-    # GNU find -printf is unavailable on macOS. Output the fixture file size.
-    wc -c < ./user/case/13.261130-230600/large-file
+    # GNU find -printf is unavailable on macOS. Report sizes using the same filter.
+    /usr/bin/find . -type f -size +50M -exec sh -c 'for path do wc -c < "$path" || exit; done' sh {} + || exit
 else
     /bin/sleep 0.35
     if [[ $* == *'ls -lh'* && ${SCAN_FAIL:-} ]]; then
@@ -118,9 +118,23 @@ fi
         result = self._run('--dry-run', PACE_PYTHON='/unavailable')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('Would delete: 1 file, 53477376 bytes', result.stdout)
-        self.assertIn('Examined 2 runs; 1 eligible for batching, 1 would stay', result.stdout)
+        self.assertIn('Before cleanup: 2 runs examined; 1 eligible for batching, 1 not eligible', result.stdout)
         self.assertIn('Planned local archive:', result.stdout)
         self.assertEqual(before, self._manifest())
+
+    def test_dry_run_labels_eligibility_that_changes_after_cleanup(self):
+        oversized = self.finished / 'oversized-uncompressed'
+        with oversized.open('wb') as file:
+            file.truncate(51 * 1024**2)
+
+        preview = self._run('--dry-run')
+        self.assertEqual(preview.returncode, 0, preview.stdout)
+        self.assertIn('Before cleanup: 2 runs examined; 0 eligible for batching', preview.stdout)
+        self.assertTrue(oversized.exists())
+
+        live = self._run()
+        self.assertEqual(live.returncode, 0, live.stdout)
+        self.assertIn('Preparing 1 eligible experiments', live.stdout)
 
     def test_dry_run_labels_partial_scan(self):
         before = self._manifest()
@@ -160,6 +174,30 @@ fi
         self.assertIn('nothing uploaded', result.stdout)
         self.assertEqual(self.requests.read_text().split(), ['userauth'])
         self.assertEqual(len(list(self.old.glob('*/performance_archive_*'))), 1)
+
+    def test_live_run_leaves_symlinked_staging_paths_and_targets_untouched(self):
+        external_run = self.root / 'external-run'
+        self.finished.rename(external_run)
+        external_case = self.root / 'external-case'
+        external_user = self.root / 'external-user'
+        shutil.copytree(external_run, external_case / self.finished.name)
+        shutil.copytree(external_run, external_user / 'case' / self.finished.name)
+        links = {
+            self.finished: external_run,
+            self.staging / 'linked-case-user/case': external_case,
+            self.staging / 'linked-user': external_user,
+        }
+        for link, target in links.items():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target, target_is_directory=True)
+
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('nothing uploaded', result.stdout)
+        self.assertEqual(self.requests.read_text().split(), ['userauth'])
+        for link, target in links.items():
+            self.assertEqual(os.readlink(link), str(target))
+            self.assertTrue(list(target.rglob('CaseStatus.*.gz')))
 
     def test_success_archives_batch_and_report(self):
         result = self._run()

@@ -76,7 +76,7 @@ if [[ $archive_mode == --dry-run ]]; then
         _pace_log ERROR "Partial cleanup count: $sizes; eligibility scan did not run."
         exit "$status"
     fi
-    if _pace_stage 'Check run eligibility' perl "$archive_processor" --timestamp "$curdate" --dry-run; then
+    if _pace_stage 'Check run eligibility before cleanup' perl "$archive_processor" --timestamp "$curdate" --dry-run; then
         _pace_log INFO "Planned local archive: $old_month/$snapshot"
     else
         status=$?

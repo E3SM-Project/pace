@@ -62,7 +62,7 @@ To preview the job, run:
 /compyfs/pace_operations/pace/portal/utils/compy_pace.sh --dry-run
 ```
 
-Dry run scans staging and queries Slurm. It prints the oversized-file count and size, run eligibility counts, and planned destination. It creates no files or lock and does not contact GitHub or PACE. Don’t run it alongside a live job: the preview uses the files and scheduler state it sees, so results can change before a live run.
+Dry run scans staging and queries Slurm. It prints oversized-file counts and sizes, run eligibility **before cleanup**, and the planned destination. Live mode deletes oversized files before processing, so eligibility can differ even if staging and Slurm do not change. Dry run creates no files or lock and does not contact GitHub or PACE. Don’t run it alongside a live job.
 
 ## 3. Enable the schedule after approval
 
