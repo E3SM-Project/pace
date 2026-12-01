@@ -38,20 +38,9 @@ _pace_stage() {
     return "$status"
 }
 
-_pace_preview_sizes() {
-    find . -type f -size +50M -printf '%s\n' |
-        awk '{ bytes += $1 } END { printf "%d %s, %.0f bytes\n", NR, (NR == 1 ? "file" : "files"), bytes }'
-}
-
-_pace_report() {
-    local report=$1
-    shift
-    "$@" > "$report"
-}
-
 _pace_prepare_batch() {
-    _pace_report "$processor_log" perl "$archive_processor" --timestamp "$curdate" &&
-        mv -- "$processor_log" large-files-removed.txt "$snapshot/"
+    perl "$archive_processor" --timestamp "$curdate" > "$processor_log" &&
+        mv -- "$processor_log" "$snapshot/"
 }
 
 _pace_upload() (
@@ -69,14 +58,7 @@ snapshot="performance_archive_${CIME_MACHINE}_${PROJ_SPACE_TAG}_${curdate}"
 processor_log="e3sm_perf_archive_${CIME_MACHINE}_${curdate}_out.txt"
 
 if [[ $archive_mode == --dry-run ]]; then
-    if sizes=$(_pace_stage 'Scan for files over 50 MiB' _pace_preview_sizes); then
-        _pace_log INFO "Would delete: $sizes"
-    else
-        status=$?
-        _pace_log ERROR "Partial cleanup count: $sizes; eligibility scan did not run."
-        exit "$status"
-    fi
-    if _pace_stage 'Check run eligibility before cleanup' perl "$archive_processor" --timestamp "$curdate" --dry-run; then
+    if _pace_stage 'Check run eligibility' perl "$archive_processor" --timestamp "$curdate" --dry-run; then
         _pace_log INFO "Planned local archive: $old_month/$snapshot"
     else
         status=$?
@@ -95,15 +77,6 @@ if [[ ! -w $old_month || ! -x $old_month ]]; then
     exit 1
 fi
 
-# The performance archive should not contain files larger than 50 MiB.
-if _pace_stage 'List files over 50 MiB' _pace_report large-files-removed.txt find . -type f -size +50M -exec ls -lh {} +; then
-    _pace_log INFO 'Large file listing saved to large-files-removed.txt'
-else
-    status=$?
-    _pace_log ERROR 'Listing is incomplete; deletion, processing, and upload did not run.'
-    exit "$status"
-fi
-_pace_stage 'Delete files over 50 MiB' find . -type f -size +50M -exec rm {} +
 _pace_stage "Prepare batch $snapshot (details: $processor_log)" _pace_prepare_batch
 if _pace_stage 'Upload and parse batch' _pace_upload; then
     _pace_stage 'Move batch to the local archive' mv -- "$snapshot" "$old_month/"

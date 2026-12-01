@@ -634,7 +634,7 @@ Optional arguments:
 
   if ($dry_run){
     my $remaining = $examined - $eligible;
-    print "DRY RUN: Before cleanup: $examined runs examined; $eligible eligible for batching, $remaining not eligible.\n";
+    print "DRY RUN: $examined runs examined; $eligible eligible for batching, $remaining not eligible.\n";
   }
 }
 
